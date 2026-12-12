@@ -1,0 +1,40 @@
+# Server Kit's pre-merge job (Logan, 2026-12-12: one pre-merge, one post-merge and one release job per repository,
+# each doing every platform in one runner; "fewer bigger jobs"). One job, `pr`, the required check. A pull request
+# from a branch of this repository runs on Nimbus' `ci` runner (local/ci: Linux, and macOS in juicebox): Linux's tests
+# and the Mac's, whose steps don't fail the job until juicebox has a clean record for them (AttilaTheFun/juicebox
+# docs/ci-burn-down.md); GitHub's macOS runner keeps testing the Mac at release meanwhile (release.yml). A fork's pull
+# request (GitHub gives it no secrets, and it reaches no Nimbus runner) runs on GitHub's runner: Linux's tests, in
+# Swift's image by digest.
+name: pr
+on:
+  pull_request:
+concurrency:
+  group: pr-${{ github.head_ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  pr:
+    runs-on: ${{ github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["self-hosted", "ci"]') }}
+    env:
+      SWIFT_IMAGE: swift:6.4.2-noble@sha256:23d9b28ad97fb1cf1999edc3a0cb265ee915ed42299a9344e7173d5a6d2b05f4
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      # On Nimbus: Linux on the runner itself, then the Mac in juicebox.
+      - name: Linux
+        if: runner.environment == 'self-hosted'
+        run: swift build --build-tests && swift test --skip-build
+      - name: macOS (juicebox; not failing the job until it has its record)
+        if: runner.environment == 'self-hosted'
+        continue-on-error: true
+        run: |
+          juicebox-ci up
+          juicebox-ci run -- swift build --build-tests
+          juicebox-ci run -- swift test --skip-build
+      - if: always() && runner.environment == 'self-hosted'
+        run: juicebox-ci down || true
+      # A fork's, on GitHub's runner: Linux in the same image, by digest.
+      - name: Linux (a fork's, on GitHub's runner)
+        if: runner.environment == 'github-hosted'
+        run: docker run --rm -v "$PWD:/src" -w /src "$SWIFT_IMAGE" sh -c 'swift build --build-tests && swift test --skip-build'

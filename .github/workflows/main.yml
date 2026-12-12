@@ -1,0 +1,25 @@
+# Server Kit's post-merge job (Logan, 2026-12-12: one pre-merge, one post-merge and one release job per repository):
+# each commit on main, Linux's tests and the Mac's (in juicebox) in one job on Nimbus' `ci` runner. The Mac's steps
+# don't fail the job until juicebox has a clean record for them (AttilaTheFun/juicebox docs/ci-burn-down.md).
+name: main
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  main:
+    runs-on: [self-hosted, ci]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Linux
+        run: swift build --build-tests && swift test --skip-build
+      - name: macOS (juicebox; not failing the job until it has its record)
+        continue-on-error: true
+        run: |
+          juicebox-ci up
+          juicebox-ci run -- swift build --build-tests
+          juicebox-ci run -- swift test --skip-build
+      - if: always()
+        run: juicebox-ci down || true

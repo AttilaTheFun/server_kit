@@ -1,16 +1,12 @@
-# Server Kit's release proposal (the owner's rule: every release has a
-# proof, even if it's just tests): the tests on Linux and on a Mac, their
-# results made the release's
-# proof (build_tools' tests-proof) and compared with the release before's
-# (proof-diff), then a draft release of the version, its notes the changes/
-# entries, which the owner releases in Reviews. The Linux tests, the proof
-# and the draft on Nimbus' self-hosted runners (`[self-hosted, server_kit-ci]`,
-# Logan, 2026-12-12: every CI job on Nimbus), in Swift 6.4.2's image; the
-# draft with build_tools' `release` (Swift's image has no gh), with the job's
-# token (contents: write, for main's dispatch alone). The Mac's tests on
-# GitHub's macOS runner until juicebox's shadow (ci.yml, macos-juicebox) has
-# its record (AttilaTheFun/juicebox docs/ci-burn-down.md).
-name: Release
+# Server Kit's release job (Logan, 2026-12-12: one pre-merge, one post-merge and one release job per repository; the
+# owner's rule: every release has a proof, even if it's just tests). One job on Nimbus' `ci` runner (local/ci): the
+# tests on Linux, and on macOS in juicebox, their results made the release's proof (build_tools' tests-proof) and
+# compared with the release before's (proof-diff), then a draft release of the version, its notes the changes/
+# entries, which the owner releases in Reviews; the draft with build_tools' `release`, with the job's token (contents:
+# write, for main's dispatch alone).
+# The exception, until juicebox has its clean record for the Mac's tests (AttilaTheFun/juicebox docs/ci-burn-down.md):
+# the Mac's tests on GitHub's macOS runner too, whose log is the proof's macOS entry; juicebox's log goes beside it.
+name: release
 on:
   workflow_dispatch:
     inputs:
@@ -25,17 +21,6 @@ env:
   # build_tools' `release draft` and `release attach`, which the proposal makes its draft with (from v0.10.0).
   RELEASE_TOOLS_VERSION: v0.10.0
 jobs:
-  linux:
-    runs-on: [self-hosted, server_kit-ci]
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - run: swift build --build-tests
-      - shell: bash
-        run: set -o pipefail; swift test --skip-build 2>&1 | tee linux.log
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
-        with: { name: linux-log, path: linux.log, retention-days: 1 }
   macos:
     runs-on: macos-26
     timeout-minutes: 45
@@ -47,39 +32,11 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with: { name: macos-log, path: macos.log, retention-days: 1 }
-  proof:
-    needs: [linux, macos]
-    runs-on: [self-hosted, server_kit-ci]
-    timeout-minutes: 30
-    env:
-      VERSION: ${{ inputs.version }}
-      # proof-diff reads the release before's proof.zip (contents: read).
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with: { pattern: "*-log", path: logs, merge-multiple: true }
-      - shell: bash
-        run: |
-          git clone --quiet --depth 1 --branch "$BUILD_TOOLS_VERSION" https://github.com/AttilaTheFun/build_tools.git "$RUNNER_TEMP/build_tools"
-          swift build -c release --package-path "$RUNNER_TEMP/build_tools" --product tests-proof
-          swift build -c release --package-path "$RUNNER_TEMP/build_tools" --product proof-diff
-          bin="$(swift build -c release --package-path "$RUNNER_TEMP/build_tools" --show-bin-path)"
-          "$bin/tests-proof" --out proof --zip proof.zip --app server_kit --version "$VERSION" \
-            "linux=Linux (Swift 6.4.2)=logs/linux.log" "macos=macOS 26=logs/macos.log"
-          "$bin/proof-diff" make proof.zip --out proof-diff.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: release-files
-          retention-days: 1
-          path: |
-            proof.zip
-            proof-diff.json
-  propose:
-    needs: proof
-    # A release is only ever of main.
-    if: github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, server_kit-ci]
-    timeout-minutes: 30
+
+  release:
+    needs: macos
+    runs-on: [self-hosted, ci]
+    timeout-minutes: 90
     permissions:
       contents: write
     env:
@@ -89,20 +46,46 @@ jobs:
       # Its tags too: the notes are what changes/ gained since the release before.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: { fetch-depth: 0 }
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with: { name: release-files, path: release-files }
-      # The notes: each changes/ entry added since the release before (every one, for the first), then where it was
-      # proposed from. A version already released (its tag made) is refused.
       - shell: bash
         run: |
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::the version is N.N.N"; exit 1; }
           ! git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" > /dev/null || { echo "::error::v$VERSION exists"; exit 1; }
+      - name: Linux
+        shell: bash
+        run: swift build --build-tests && { set -o pipefail; swift test --skip-build 2>&1 | tee linux.log; }
+      - name: macOS (juicebox; its log beside GitHub's, not failing the job until it has its record)
+        continue-on-error: true
+        shell: bash
+        run: |
+          juicebox-ci up
+          juicebox-ci run -- swift build --build-tests
+          set -o pipefail; juicebox-ci run -- swift test --skip-build 2>&1 | tee macos-juicebox.log
+      - if: always()
+        run: juicebox-ci down || true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: macos-log, path: logs }
+      - name: The proof
+        shell: bash
+        run: |
+          mkdir -p logs && cp linux.log logs/
+          parts=("linux=Linux (Swift 6.4.2)=logs/linux.log" "macos=macOS 26=logs/macos.log")
+          [ -s macos-juicebox.log ] && cp macos-juicebox.log logs/ && parts+=("macos-juicebox=macOS 27 (juicebox, not yet counted)=logs/macos-juicebox.log")
+          git clone --quiet --depth 1 --branch "$BUILD_TOOLS_VERSION" https://github.com/AttilaTheFun/build_tools.git "$RUNNER_TEMP/build_tools"
+          swift build -c release --package-path "$RUNNER_TEMP/build_tools" --product tests-proof
+          swift build -c release --package-path "$RUNNER_TEMP/build_tools" --product proof-diff
+          bin="$(swift build -c release --package-path "$RUNNER_TEMP/build_tools" --show-bin-path)"
+          "$bin/tests-proof" --out proof --zip proof.zip --app server_kit --version "$VERSION" "${parts[@]}"
+          "$bin/proof-diff" make proof.zip --out proof-diff.json
+      # A release is only ever of main. The notes: each changes/ entry added since the release before (every one, for
+      # the first), then where it was proposed from.
+      - name: The draft
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          mkdir -p release-files && cp proof.zip proof-diff.json release-files/
           before="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
           if [ -n "$before" ]; then mapfile -t added < <(git diff --diff-filter=A --name-only "$before" HEAD -- changes/); else added=(changes/*.md); fi
           { for f in "${added[@]}"; do [ -f "$f" ] && [ "$f" != changes/README.md ] && cat "$f"; done; echo; echo "Proposed from $GITHUB_SHA by run $GITHUB_RUN_ID. Its proof (proof.zip) is its tests' results on Linux and macOS, compared with the release before's (proof-diff.json)."; } > "$RUNNER_TEMP/notes.md"
-      # The draft "Server Kit <version>" at v<version>, this commit, and its proof attached: build_tools' release.
-      - shell: bash
-        run: |
           git clone --quiet --depth 1 --branch "$RELEASE_TOOLS_VERSION" https://github.com/AttilaTheFun/build_tools.git "$RUNNER_TEMP/release_tools"
           swift build -c release --package-path "$RUNNER_TEMP/release_tools" --product release
           release="$(swift build -c release --package-path "$RUNNER_TEMP/release_tools" --show-bin-path)/release"
