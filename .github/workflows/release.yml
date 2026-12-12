@@ -3,8 +3,13 @@
 # results made the release's
 # proof (build_tools' tests-proof) and compared with the release before's
 # (proof-diff), then a draft release of the version, its notes the changes/
-# entries, which the owner releases in Reviews. The repository is public:
-# GitHub's runners alone.
+# entries, which the owner releases in Reviews. The Linux tests, the proof
+# and the draft on Nimbus' self-hosted runners (`[self-hosted, server_kit-ci]`,
+# Logan, 2026-12-12: every CI job on Nimbus), in Swift 6.4.2's image; the
+# draft with build_tools' `release` (Swift's image has no gh), with the job's
+# token (contents: write, for main's dispatch alone). The Mac's tests on
+# GitHub's macOS runner until juicebox's shadow (ci.yml, macos-juicebox) has
+# its record (AttilaTheFun/juicebox docs/ci-burn-down.md).
 name: Release
 on:
   workflow_dispatch:
@@ -17,10 +22,11 @@ permissions:
 env:
   # The shared tools, by tag (AttilaTheFun/build_tools).
   BUILD_TOOLS_VERSION: v0.4.2
+  # build_tools' `release draft` and `release attach`, which the proposal makes its draft with (from v0.10.0).
+  RELEASE_TOOLS_VERSION: v0.10.0
 jobs:
   linux:
-    runs-on: ubuntu-24.04
-    container: swift:6.4.2-noble@sha256:23d9b28ad97fb1cf1999edc3a0cb265ee915ed42299a9344e7173d5a6d2b05f4
+    runs-on: [self-hosted, server_kit-ci]
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -43,8 +49,7 @@ jobs:
         with: { name: macos-log, path: macos.log, retention-days: 1 }
   proof:
     needs: [linux, macos]
-    runs-on: ubuntu-24.04
-    container: swift:6.4.2-noble@sha256:23d9b28ad97fb1cf1999edc3a0cb265ee915ed42299a9344e7173d5a6d2b05f4
+    runs-on: [self-hosted, server_kit-ci]
     timeout-minutes: 30
     env:
       VERSION: ${{ inputs.version }}
@@ -73,8 +78,8 @@ jobs:
     needs: proof
     # A release is only ever of main.
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    runs-on: [self-hosted, server_kit-ci]
+    timeout-minutes: 30
     permissions:
       contents: write
     env:
@@ -85,15 +90,21 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: { fetch-depth: 0 }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with: { name: release-files }
+        with: { name: release-files, path: release-files }
       # The notes: each changes/ entry added since the release before (every one, for the first), then where it was
-      # proposed from.
+      # proposed from. A version already released (its tag made) is refused.
       - shell: bash
         run: |
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::the version is N.N.N"; exit 1; }
-          ! gh release view "v$VERSION" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 || { echo "::error::v$VERSION exists"; exit 1; }
+          ! git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" > /dev/null || { echo "::error::v$VERSION exists"; exit 1; }
           before="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
           if [ -n "$before" ]; then mapfile -t added < <(git diff --diff-filter=A --name-only "$before" HEAD -- changes/); else added=(changes/*.md); fi
-          { for f in "${added[@]}"; do [ -f "$f" ] && [ "$f" != changes/README.md ] && cat "$f"; done; echo; echo "Proposed from $GITHUB_SHA by run $GITHUB_RUN_ID. Its proof (proof.zip) is its tests' results on Linux and macOS, compared with the release before's (proof-diff.json)."; } > notes.md
-          gh release create "v$VERSION" -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "Server Kit $VERSION" \
-            --notes-file notes.md proof.zip proof-diff.json
+          { for f in "${added[@]}"; do [ -f "$f" ] && [ "$f" != changes/README.md ] && cat "$f"; done; echo; echo "Proposed from $GITHUB_SHA by run $GITHUB_RUN_ID. Its proof (proof.zip) is its tests' results on Linux and macOS, compared with the release before's (proof-diff.json)."; } > "$RUNNER_TEMP/notes.md"
+      # The draft "Server Kit <version>" at v<version>, this commit, and its proof attached: build_tools' release.
+      - shell: bash
+        run: |
+          git clone --quiet --depth 1 --branch "$RELEASE_TOOLS_VERSION" https://github.com/AttilaTheFun/build_tools.git "$RUNNER_TEMP/release_tools"
+          swift build -c release --package-path "$RUNNER_TEMP/release_tools" --product release
+          release="$(swift build -c release --package-path "$RUNNER_TEMP/release_tools" --show-bin-path)/release"
+          "$release" draft "$VERSION" --kind release --notes "$RUNNER_TEMP/notes.md" --app "Server Kit" --commit "$GITHUB_SHA"
+          "$release" attach "v$VERSION" release-files
