@@ -59,20 +59,3 @@ jobs:
             success/skipped | skipped/success) exit 0 ;;
             *) exit 1 ;;
           esac
-
-  # The macOS job again, inside juicebox (Apple's macOS userland on Darling) in a Nimbus container: a shadow of
-  # `macos` (release.yml) on every push and same-repo pull request, not required, until it has a clean record
-  # (AttilaTheFun/juicebox docs/ci-burn-down.md: 20 runs over a week with no failure only juicebox saw). Fork pull
-  # requests don't run on self-hosted runners.
-  macos-juicebox:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, juicebox]
-    continue-on-error: true
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
-      - run: juicebox-ci up
-      - run: juicebox-ci run -- swift build --build-tests
-      - run: juicebox-ci run -- swift test --skip-build
-      - if: always()
-        run: juicebox-ci down
