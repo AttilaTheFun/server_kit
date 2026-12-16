@@ -1,0 +1,1 @@
+CI record on Nimbus' local/ci:6 (2026-12-16): this pull request runs pr.yml (Linux, and macOS in juicebox) so juicebox's macOS step gets real runs before it is made blocking. Nothing to merge; close it once its runs are read.
