@@ -1,7 +1,7 @@
 # Server Kit's pre-merge job (Logan, 2026-12-12: one pre-merge, one post-merge and one release job per repository,
 # each doing every platform in one runner; "fewer bigger jobs"). One job, `pr`, the required check. A pull request
 # from a branch of this repository runs on Nimbus' `ci` runner (local/ci: Linux, and macOS in juicebox): Linux's tests
-# and the Mac's, whose steps don't fail the job until juicebox has a clean record for them (AttilaTheFun/juicebox
+# and the Mac's, which fail the job like Linux's (juicebox has its record: AttilaTheFun/juicebox
 # docs/ci-burn-down.md); GitHub's macOS runner keeps testing the Mac at release meanwhile (release.yml). A fork's pull
 # request (GitHub gives it no secrets, and it reaches no Nimbus runner) runs on GitHub's runner: Linux's tests, in
 # Swift's image by digest.
@@ -25,9 +25,8 @@ jobs:
       - name: Linux
         if: runner.environment == 'self-hosted'
         run: swift build --build-tests && swift test --skip-build
-      - name: macOS (juicebox; not failing the job until it has its record)
+      - name: macOS (juicebox)
         if: runner.environment == 'self-hosted'
-        continue-on-error: true
         run: |
           juicebox-ci up
           juicebox-ci run -- swift build --build-tests
