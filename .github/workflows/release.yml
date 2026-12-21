@@ -4,8 +4,8 @@
 # compared with the release before's (proof-diff), then a draft release of the version, its notes the changes/
 # entries, which the owner releases in Reviews; the draft with build_tools' `release`, with the job's token (contents:
 # write, for main's dispatch alone).
-# The exception, until juicebox has its clean record for the Mac's tests (AttilaTheFun/juicebox docs/ci-burn-down.md):
-# the Mac's tests on GitHub's macOS runner too, whose log is the proof's macOS entry; juicebox's log goes beside it.
+# The Mac's tests run in juicebox alone (Logan, 2026-12-21: every job on the Nimbus ci image; juicebox has its record),
+# their log the proof's macOS entry; GitHub's macOS runner is no longer used.
 name: release
 on:
   workflow_dispatch:
@@ -21,20 +21,7 @@ env:
   # build_tools' `release draft` and `release attach`, which the proposal makes its draft with (from v0.10.0).
   RELEASE_TOOLS_VERSION: v0.10.0
 jobs:
-  macos:
-    runs-on: macos-26
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - run: swift build --build-tests
-      - shell: bash
-        run: set -o pipefail; swift test --skip-build 2>&1 | tee macos.log
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
-        with: { name: macos-log, path: macos.log, retention-days: 1 }
-
   release:
-    needs: macos
     runs-on: [self-hosted, ci]
     timeout-minutes: 90
     permissions:
@@ -53,23 +40,19 @@ jobs:
       - name: Linux
         shell: bash
         run: swift build --build-tests && { set -o pipefail; swift test --skip-build 2>&1 | tee linux.log; }
-      - name: macOS (juicebox; its log beside GitHub's, not failing the job until it has its record)
-        continue-on-error: true
+      - name: macOS (juicebox)
         shell: bash
         run: |
           juicebox-ci up
           juicebox-ci run -- swift build --build-tests
-          set -o pipefail; juicebox-ci run -- swift test --skip-build 2>&1 | tee macos-juicebox.log
+          set -o pipefail; juicebox-ci run -- swift test --skip-build 2>&1 | tee macos.log
       - if: always()
         run: juicebox-ci down || true
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with: { name: macos-log, path: logs }
       - name: The proof
         shell: bash
         run: |
-          mkdir -p logs && cp linux.log logs/
-          parts=("linux=Linux (Swift 6.4.2)=logs/linux.log" "macos=macOS 26=logs/macos.log")
-          [ -s macos-juicebox.log ] && cp macos-juicebox.log logs/ && parts+=("macos-juicebox=macOS 27 (juicebox, not yet counted)=logs/macos-juicebox.log")
+          mkdir -p logs && cp linux.log macos.log logs/
+          parts=("linux=Linux (Swift 6.4.2)=logs/linux.log" "macos=macOS 27 (juicebox)=logs/macos.log")
           git clone --quiet --depth 1 --branch "$BUILD_TOOLS_VERSION" https://github.com/AttilaTheFun/build_tools.git "$RUNNER_TEMP/build_tools"
           swift build -c release --package-path "$RUNNER_TEMP/build_tools" --product tests-proof
           swift build -c release --package-path "$RUNNER_TEMP/build_tools" --product proof-diff
