@@ -1,12 +1,15 @@
-# Server Kit's post-merge job (Logan, 2026-12-12: one pre-merge, one post-merge and one release job per repository):
-# each commit on main, Linux's tests and the Mac's (in juicebox) in one job on Nimbus' `ci` runner. The Mac's steps
-# fail the job like Linux's (juicebox has its record: AttilaTheFun/juicebox docs/ci-burn-down.md).
+# Server Kit's post-merge job: each commit on main, its tests on Linux and, in juicebox, on macOS.
+# One pre-merge, one post-merge and one release job per repository, each on Nimbus' one CI image (`[self-hosted, ci]`:
+# Linux, and macOS in juicebox); none on GitHub's runners.
 name: main
 on:
   push:
     branches: [main]
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash
 jobs:
   main:
     runs-on: [self-hosted, ci]
