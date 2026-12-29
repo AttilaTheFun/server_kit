@@ -1,0 +1,1 @@
+- **swift-crypto 5 is allowed**: an app that already uses it no longer has to go back to 4 to take this package. Nothing here changed with it.
